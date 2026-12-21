@@ -1,0 +1,1761 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>StreamPlay Overlay — Interactive Live Stream Studio</title>
+  <!-- Google Fonts: Inter, Space Grotesk, JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- QRCode.js CDN (with pure-SVG fallback if blocked) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            display: ['Space Grotesk', 'Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            obsidian: '#090B12',
+            slatehud: '#111524',
+            cyber: '#22D3EE',
+            neonv: '#A855F7',
+            emerald: '#10B981',
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: #090B12;
+      color: #F1F5F9;
+      overflow: hidden;
+      font-family: 'Inter', system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    /* True transparency in OBS mode */
+    body.obs-mode {
+      background: transparent !important;
+      background-color: transparent !important;
+    }
+    /* Checkerboard for transparent preview inside Studio */
+    .alpha-checkerboard {
+      background-image:
+        linear-gradient(45deg, #161b2e 25%, transparent 25%),
+        linear-gradient(-45deg, #161b2e 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #161b2e 75%),
+        linear-gradient(-45deg, transparent 75%, #161b2e 75%);
+      background-size: 24px 24px;
+      background-position: 0 0, 0 12px, 12px -12px, -12px 0;
+      background-color: #0e1220;
+    }
+    /* Glass panel styling */
+    .glass-hud {
+      background: rgba(17, 21, 36, 0.72);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.16);
+      border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(34, 211, 238, 0.45);
+    }
+    /* Floating emote animation */
+    @keyframes floatUpEmote {
+      0% { transform: translateY(0) scale(0.6) rotate(0deg); opacity: 0; }
+      15% { opacity: 1; transform: translateY(-30px) scale(1.15) rotate(-8deg); }
+      55% { transform: translateY(-160px) scale(1.0) rotate(10deg); opacity: 0.95; }
+      100% { transform: translateY(-290px) scale(0.85) rotate(-6deg); opacity: 0; }
+    }
+    .emote-burst {
+      animation: floatUpEmote 2.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    /* Screen shake on crits / ultimates */
+    @keyframes stageShake {
+      0%, 100% { transform: translate(0, 0); }
+      20% { transform: translate(-4px, 2px); }
+      40% { transform: translate(4px, -2px); }
+      60% { transform: translate(-3px, -1px); }
+      80% { transform: translate(2px, 2px); }
+    }
+    .shake-active {
+      animation: stageShake 0.24s ease-in-out;
+    }
+    /* Draggable widget cursor */
+    .draggable-widget {
+      cursor: grab;
+      user-select: none;
+      touch-action: none;
+    }
+    .draggable-widget:active {
+      cursor: grabbing;
+    }
+    /* Cooldown overlay bar */
+    .cooldown-mask {
+      transition: height 0.08s linear;
+    }
+    /* Subtle pulse for live indicator */
+    @keyframes livePulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.55; transform: scale(0.88); }
+    }
+    .live-dot {
+      animation: livePulse 1.6s infinite ease-in-out;
+    }
+    /* Slide in chat item */
+    @keyframes chatIn {
+      from { opacity: 0; transform: translateX(-8px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+    .chat-item {
+      animation: chatIn 0.22s ease-out forwards;
+    }
+    /* OBS hover-only exit button */
+    #obs-exit-pill {
+      opacity: 0;
+      transition: opacity 0.25s ease;
+    }
+    body.obs-mode:hover #obs-exit-pill {
+      opacity: 1;
+    }
+    /* Phone frame subtle glow */
+    .phone-frame {
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255,255,255,0.12);
+    }
+  </style>
+</head>
+<body class="bg-obsidian text-slate-100 select-none">
+
+  <!-- TOAST NOTIFICATION (Replaces alert/confirm) -->
+  <div id="toast-container" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- OBS HOVER-ONLY EXIT PILL -->
+  <button id="obs-exit-pill" onclick="switchMode('studio')" class="hidden fixed top-3 right-3 z-[90] px-3 py-1.5 rounded-full glass-hud text-xs font-medium text-cyber hover:bg-slate-800/90 flex items-center gap-1.5 cursor-pointer">
+    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 19l-7-7 7-7"/></svg>
+    Exit OBS Mode (H)
+  </button>
+
+  <!-- ==================== STUDIO HEADER BAR ==================== -->
+  <header id="studio-header" class="h-14 w-full px-3 sm:px-4 border-b border-white/10 bg-[#0B0E18]/95 backdrop-blur-md flex items-center justify-between gap-2 z-40 shrink-0">
+    <!-- Brand -->
+    <div class="flex items-center gap-2.5 min-w-0">
+      <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-cyber via-neonv to-emerald p-[1px] shrink-0">
+        <div class="w-full h-full rounded-[11px] bg-obsidian flex items-center justify-center">
+          <svg class="w-4 h-4 text-cyber" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/>
+          </svg>
+        </div>
+      </div>
+      <div class="hidden sm:block leading-tight truncate">
+        <div class="font-display font-bold text-sm tracking-tight text-white">StreamPlay <span class="text-cyber">Overlay</span></div>
+        <div class="text-[10px] text-slate-400 font-mono flex items-center gap-1.5">
+          <span>ROOM</span>
+          <span id="header-room-code" class="text-emerald font-semibold">PLAY-4821</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Center Mode Switcher Tabs -->
+    <nav class="flex items-center gap-1 p-1 rounded-xl bg-white/5 border border-white/10">
+      <button data-mode-btn="studio" onclick="switchMode('studio')" class="mode-tab px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all bg-cyber/20 text-cyber border border-cyber/30">
+        Studio
+      </button>
+      <button data-mode-btn="play" onclick="switchMode('play')" class="mode-tab px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all text-slate-300 hover:text-white border border-transparent">
+        Subscriber Screen
+      </button>
+      <button data-mode-btn="overlay" onclick="switchMode('overlay')" class="mode-tab px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all text-slate-300 hover:text-white border border-transparent">
+        OBS Overlay
+      </button>
+    </nav>
+
+    <!-- Right Quick Actions -->
+    <div class="flex items-center gap-1.5 sm:gap-2">
+      <!-- Honest Sync Badge -->
+      <div id="sync-badge" class="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[11px] font-medium text-slate-300">
+        <span id="sync-dot" class="w-2 h-2 rounded-full bg-emerald live-dot"></span>
+        <span id="sync-label">Local Tab Sync</span>
+      </div>
+
+      <!-- Sound Toggle (Muted by default) -->
+      <button id="sound-toggle-btn" onclick="toggleSound()" title="Toggle Sound FX" class="p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-cyber transition-colors">
+        <svg id="sound-icon-off" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M11 5L6 9H2v6h4l5 4V5z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+        <svg id="sound-icon-on" class="w-4 h-4 hidden text-cyber" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 010 7.07"/><path d="M19.07 4.93a10 10 0 010 14.14"/></svg>
+      </button>
+
+      <!-- Side-by-side Subscriber Phone Toggle -->
+      <button id="phone-toggle-btn" onclick="togglePhonePreview()" class="hidden lg:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-neonv/15 hover:bg-neonv/25 border border-neonv/40 text-neonv text-xs font-semibold transition-all">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+        <span>Test Phone</span>
+      </button>
+
+      <!-- Right Sidebar Toggle -->
+      <button id="sidebar-toggle-btn" onclick="toggleSidebar()" title="Toggle Control Panel" class="p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white transition-colors">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- ==================== MAIN WORKSPACE ==================== -->
+  <main id="workspace" class="flex w-full h-[calc(100vh-3.5rem)] overflow-hidden relative">
+
+    <!-- LEFT/CENTER: STAGE AREA + OPTIONAL SIDE-BY-SIDE PHONE -->
+    <section id="stage-wrapper" class="flex-1 h-full flex items-center justify-center p-2 sm:p-4 lg:p-5 gap-4 overflow-hidden relative bg-[radial-gradient(ellipse_at_top,#13192b_0%,#090B12_70%)]">
+
+      <!-- 16:9 LIVE BROADCAST STAGE -->
+      <div id="broadcast-stage" class="relative w-full max-w-[1280px] aspect-video rounded-2xl overflow-hidden shadow-2xl border border-white/15 bg-obsidian transition-colors duration-200">
+
+        <!-- BACKGROUND LAYER 1: Built-in Demo Game Footage Canvas -->
+        <canvas id="demo-game-canvas" class="absolute inset-0 w-full h-full object-cover"></canvas>
+
+        <!-- BACKGROUND LAYER 2: Real Display Capture Video (getDisplayMedia) -->
+        <video id="screen-capture-video" autoplay muted playsinline class="hidden absolute inset-0 w-full h-full object-contain bg-black"></video>
+
+        <!-- OVERLAY GAME FX CANVAS (Boss Raid / Sky Drop Arena particles, projectiles, orbs) -->
+        <canvas id="overlay-fx-canvas" class="absolute inset-0 w-full h-full pointer-events-none z-10"></canvas>
+
+        <!-- EMOTE BURST LAYER (Right Edge) -->
+        <div id="emote-layer" class="absolute right-4 bottom-6 w-24 h-80 pointer-events-none z-30 overflow-visible"></div>
+
+        <!-- ==================== OVERLAY HUD WIDGETS (EDGE-SAFE, CENTER 60% CLEAR) ==================== -->
+        <div id="overlay-hud-layer" class="absolute inset-0 z-20 pointer-events-none">
+
+          <!-- 1. TOP MINI-GAME HUD: CROWD BOSS RAID -->
+          <div id="hud-boss-raid" class="absolute top-3 left-1/2 -translate-x-1/2 w-[92%] sm:w-[68%] md:w-[56%] max-w-[640px] glass-hud rounded-2xl px-3.5 py-2.5 pointer-events-auto transition-all">
+            <div class="flex items-center justify-between gap-2 mb-1.5">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="px-1.5 py-0.5 rounded-md bg-rose-500/20 border border-rose-400/40 text-rose-300 font-mono text-[10px] font-bold">WAVE <span id="boss-wave">1</span></span>
+                <span id="boss-name" class="font-display font-bold text-xs sm:text-sm text-white truncate">CYBER KRAKEN</span>
+                <span id="boss-phase-badge" class="hidden sm:inline-block px-1.5 py-0.5 rounded bg-neonv/20 text-neonv text-[10px] font-semibold">PHASE 1</span>
+              </div>
+              <div class="font-mono text-[11px] sm:text-xs font-bold text-cyber whitespace-nowrap">
+                <span id="boss-hp-text">2,500</span> / <span id="boss-hp-max">2,500</span> HP
+              </div>
+            </div>
+            <!-- HP Bar -->
+            <div class="w-full h-3 rounded-full bg-black/50 border border-white/10 overflow-hidden relative">
+              <div id="boss-hp-fill" class="h-full w-full bg-gradient-to-r from-rose-500 via-neonv to-cyber transition-all duration-150 relative">
+                <div class="absolute inset-0 bg-white/15"></div>
+              </div>
+            </div>
+            <div class="flex items-center justify-between mt-1 text-[10px] text-slate-300/90">
+              <span class="font-mono text-emerald">🛡️ Team Shield: <span id="team-shield-val">100</span>%</span>
+              <span class="text-slate-400 hidden sm:inline">Chat: <code class="text-cyber">!attack</code> <code class="text-neonv">!crit</code> <code class="text-emerald">!heal</code></span>
+              <span class="font-mono text-amber-300">⚡ Combo x<span id="raid-combo">1</span></span>
+            </div>
+          </div>
+
+          <!-- 1B. TOP MINI-GAME HUD: SKY DROP ARENA -->
+          <div id="hud-sky-drop" class="hidden absolute top-3 left-1/2 -translate-x-1/2 w-[90%] sm:w-[58%] max-w-[560px] glass-hud rounded-2xl px-4 py-2 pointer-events-auto">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="px-1.5 py-0.5 rounded bg-cyber/20 border border-cyber/40 text-cyber font-mono text-[10px] font-bold">SKY DROP</span>
+                <span class="font-display font-bold text-xs sm:text-sm text-white">Multiplier Arena</span>
+              </div>
+              <div class="text-[11px] font-mono text-emerald">Last Win: <span id="skydrop-last-win" class="font-bold text-amber-300">--</span></div>
+            </div>
+            <div class="mt-1 flex items-center justify-between text-[10px] text-slate-300">
+              <span>Use <code class="text-cyber font-mono">!drop 1-5</code> or tap lanes on Subscriber Screen</span>
+              <span class="font-mono text-neonv">Active Orbs: <span id="skydrop-orb-count">0</span></span>
+            </div>
+          </div>
+
+          <!-- 2. TOP-LEFT: JOIN BADGE & QR CODE (Draggable) -->
+          <div id="widget-qr" data-widget="qr" class="draggable-widget pointer-events-auto absolute top-3 left-3 glass-hud rounded-2xl p-2 flex items-center gap-2.5 w-auto max-w-[195px]">
+            <div id="stage-qr-container" class="w-12 h-12 rounded-xl bg-white p-1 shrink-0 flex items-center justify-center overflow-hidden"></div>
+            <div class="leading-tight pr-1">
+              <div class="text-[9px] uppercase tracking-wider text-cyber font-bold">Scan to Play</div>
+              <div id="stage-room-code" class="font-mono text-xs font-bold text-white mt-0.5">PLAY-4821</div>
+              <div class="text-[9px] text-slate-400 mt-0.5">Live Second-Screen</div>
+            </div>
+          </div>
+
+          <!-- 3. TOP-RIGHT: LEADERBOARD (Draggable) -->
+          <div id="widget-leaderboard" data-widget="leaderboard" class="draggable-widget pointer-events-auto absolute top-3 right-3 glass-hud rounded-2xl p-2.5 w-44 sm:w-48">
+            <div class="flex items-center justify-between mb-1.5 pb-1 border-b border-white/10">
+              <span class="text-[10px] font-display font-bold uppercase tracking-wider text-cyber flex items-center gap-1">
+                👑 Top Players
+              </span>
+              <span id="lb-player-count" class="text-[9px] font-mono text-slate-400">0 live</span>
+            </div>
+            <ul id="leaderboard-list" class="space-y-1 text-[11px]">
+              <li class="text-slate-400 text-[10px] italic">Waiting for players...</li>
+            </ul>
+          </div>
+
+          <!-- 4. BOTTOM-LEFT: LIVE CHAT DOCK (Draggable) -->
+          <div id="widget-chat" data-widget="chat" class="draggable-widget pointer-events-auto absolute bottom-3 left-3 glass-hud rounded-2xl p-2.5 w-60 sm:w-72 max-h-48 sm:max-h-56 flex flex-col">
+            <div class="flex items-center justify-between mb-1.5 pb-1 border-b border-white/10 shrink-0">
+              <span class="text-[10px] font-display font-bold uppercase tracking-wider text-emerald flex items-center gap-1.5">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald live-dot"></span>
+                Live Chat
+              </span>
+              <span class="text-[9px] font-mono text-slate-400">!join • !attack • !drop</span>
+            </div>
+            <div id="stage-chat-feed" class="flex-1 overflow-y-auto space-y-1 pr-1 text-[11px] leading-snug"></div>
+          </div>
+
+          <!-- 5. BOTTOM-CENTER/RIGHT: LIVE POLL PILL (Draggable) -->
+          <div id="widget-poll" data-widget="poll" class="hidden draggable-widget pointer-events-auto absolute bottom-3 right-3 glass-hud rounded-2xl p-2.5 w-56 sm:w-64">
+            <div class="flex items-center justify-between gap-2 mb-1.5">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-neonv flex items-center gap-1">
+                📊 Live Poll
+              </span>
+              <button onclick="closePoll()" class="text-[10px] text-slate-400 hover:text-white px-1">✕</button>
+            </div>
+            <div id="poll-question" class="text-xs font-semibold text-white mb-2 leading-tight">Next weapon?</div>
+            <div id="poll-options-container" class="space-y-1.5"></div>
+            <div class="mt-1.5 text-[9px] text-slate-400 font-mono flex justify-between">
+              <span>Vote: !poll 1-3</span>
+              <span id="poll-total-votes">0 votes</span>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- EMBEDDED SIDE-BY-SIDE SUBSCRIBER PHONE FRAME (Studio Test Mode) -->
+      <aside id="side-phone-frame" class="hidden w-[320px] xl:w-[345px] h-full max-h-[680px] rounded-[2.2rem] bg-[#0B0E18] border-4 border-slate-700/80 phone-frame flex flex-col overflow-hidden shrink-0">
+        <!-- Phone notch bar -->
+        <div class="h-6 bg-black/70 flex items-center justify-between px-5 text-[10px] font-mono text-slate-400 shrink-0">
+          <span>SUB SCREEN</span>
+          <div class="w-16 h-3.5 rounded-full bg-slate-900 border border-white/10"></div>
+          <span class="text-emerald">5G</span>
+        </div>
+        <!-- Mount target for Subscriber UI -->
+        <div id="phone-mount" class="flex-1 overflow-y-auto flex flex-col"></div>
+      </aside>
+
+    </section>
+
+    <!-- RIGHT: COLLAPSIBLE STUDIO CONTROL PANEL -->
+    <aside id="studio-sidebar" class="w-72 sm:w-80 h-full border-l border-white/10 bg-[#0D111D]/95 backdrop-blur-md flex flex-col shrink-0 z-30 transition-all">
+      <!-- Sidebar Icon Tabs -->
+      <div class="grid grid-cols-4 border-b border-white/10 bg-black/20 shrink-0">
+        <button data-stab="overlay" onclick="switchSidebarTab('overlay')" class="stab-btn py-2.5 text-[10px] font-semibold flex flex-col items-center gap-1 text-cyber border-b-2 border-cyber bg-white/5">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/></svg>
+          Overlay
+        </button>
+        <button data-stab="game" onclick="switchSidebarTab('game')" class="stab-btn py-2.5 text-[10px] font-semibold flex flex-col items-center gap-1 text-slate-400 border-b-2 border-transparent hover:text-white">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 12h4m-2-2v4m7-1h.01M18 11h.01"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg>
+          Game
+        </button>
+        <button data-stab="chat" onclick="switchSidebarTab('chat')" class="stab-btn py-2.5 text-[10px] font-semibold flex flex-col items-center gap-1 text-slate-400 border-b-2 border-transparent hover:text-white">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
+          Chat / Bots
+        </button>
+        <button data-stab="share" onclick="switchSidebarTab('share')" class="stab-btn py-2.5 text-[10px] font-semibold flex flex-col items-center gap-1 text-slate-400 border-b-2 border-transparent hover:text-white">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+          Share / OBS
+        </button>
+      </div>
+
+      <!-- Sidebar Body -->
+      <div class="flex-1 overflow-y-auto p-3.5 space-y-4 text-xs">
+
+        <!-- TAB 1: OVERLAY -->
+        <div id="stab-panel-overlay" class="space-y-4">
+          <div>
+            <label class="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-2">Stage Background ("Your Game")</label>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button onclick="setBackground('demo')" data-bg-btn="demo" class="bg-btn px-2.5 py-2 rounded-xl border border-cyber/50 bg-cyber/15 text-cyber font-semibold text-[11px]">Demo Footage</button>
+              <button onclick="captureScreen()" data-bg-btn="capture" class="bg-btn px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-slate-200 font-semibold text-[11px]">Capture My Game</button>
+              <button onclick="setBackground('alpha')" data-bg-btn="alpha" class="bg-btn px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-slate-200 font-semibold text-[11px]">OBS Alpha Grid</button>
+              <button onclick="setBackground('chroma')" data-bg-btn="chroma" class="bg-btn px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-emerald font-semibold text-[11px]">Chroma #00FF00</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <label class="text-[10px] uppercase tracking-wider font-bold text-slate-400">Visible HUD Widgets</label>
+              <button onclick="resetWidgetLayout()" class="text-[10px] text-cyber hover:underline">Reset Layout</button>
+            </div>
+            <div class="space-y-1.5">
+              <label class="flex items-center justify-between p-2 rounded-xl bg-white/5 border border-white/5 cursor-pointer hover:bg-white/10">
+                <span>Mini-Game Top HUD</span>
+                <input type="checkbox" checked onchange="toggleWidget('minigame', this.checked)" class="accent-cyber w-4 h-4" />
+              </label>
+              <label class="flex items-center justify-between p-2 rounded-xl bg-white/5 border border-white/5 cursor-pointer hover:bg-white/10">
+                <span>Live Chat Dock</span>
+                <input type="checkbox" checked onchange="toggleWidget('chat', this.checked)" class="accent-cyber w-4 h-4" />
+              </label>
+              <label class="flex items-center justify-between p-2 rounded-xl bg-white/5 border border-white/5 cursor-pointer hover:bg-white/10">
+                <span>Top Players Leaderboard</span>
+                <input type="checkbox" checked onchange="toggleWidget('leaderboard', this.checked)" class="accent-cyber w-4 h-4" />
+              </label>
+              <label class="flex items-center justify-between p-2 rounded-xl bg-white/5 border border-white/5 cursor-pointer hover:bg-white/10">
+                <span>Room Code & QR Badge</span>
+                <input type="checkbox" checked onchange="toggleWidget('qr', this.checked)" class="accent-cyber w-4 h-4" />
+              </label>
+            </div>
+            <p class="text-[10px] text-slate-400 mt-1.5">Tip: Drag HUD widgets directly on the stage to reposition them.</p>
+          </div>
+
+          <div>
+            <div class="flex justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+              <span>HUD Opacity</span>
+              <span id="hud-opacity-val" class="font-mono text-cyber">100%</span>
+            </div>
+            <input type="range" min="35" max="100" value="100" oninput="setHudOpacity(this.value)" class="w-full accent-cyber" />
+          </div>
+        </div>
+
+        <!-- TAB 2: GAME -->
+        <div id="stab-panel-game" class="hidden space-y-4">
+          <div>
+            <label class="text-[10px] uppercase tracking-wider font-bold text-slate-400 block mb-2">Active Interactive Game</label>
+            <div class="space-y-2">
+              <button onclick="switchGame('raid')" id="btn-game-raid" class="w-full text-left p-2.5 rounded-xl border border-cyber/50 bg-cyber/15 transition-all">
+                <div class="font-display font-bold text-white flex items-center justify-between">
+                  <span>⚔️ Crowd Boss Raid</span>
+                  <span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-cyber/20 text-cyber">ACTIVE</span>
+                </div>
+                <div class="text-[10px] text-slate-300 mt-0.5">Chat & subs launch attacks, crits, heals & meteors at a top-edge boss.</div>
+              </button>
+              <button onclick="switchGame('skydrop')" id="btn-game-skydrop" class="w-full text-left p-2.5 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 transition-all">
+                <div class="font-display font-bold text-white flex items-center justify-between">
+                  <span>🟣 Sky Drop Arena</span>
+                  <span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-white/10 text-slate-400 hidden">ACTIVE</span>
+                </div>
+                <div class="text-[10px] text-slate-300 mt-0.5">Drop glowing orbs from lanes 1-5 through pegs into multiplier buckets.</div>
+              </button>
+            </div>
+          </div>
+
+          <div class="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Boss Raid Controls</div>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button onclick="resetBoss(false)" class="py-1.5 px-2 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-[11px]">Reset Wave</button>
+              <button onclick="resetBoss(true)" class="py-1.5 px-2 rounded-lg bg-neonv/25 hover:bg-neonv/35 border border-neonv/40 text-neonv font-semibold text-[11px]">Next Boss →</button>
+            </div>
+          </div>
+
+          <!-- Poll Launcher -->
+          <div class="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-neonv">Launch Stream Poll</div>
+            <input id="poll-q-input" type="text" placeholder="Question (e.g. Next map?)" value="Which loadout next?" class="w-full px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-white text-xs focus:outline-none focus:border-neonv" />
+            <input id="poll-o1-input" type="text" placeholder="Option 1" value="Sniper Rush" class="w-full px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-white text-xs focus:outline-none focus:border-neonv" />
+            <input id="poll-o2-input" type="text" placeholder="Option 2" value="Shotgun Chaos" class="w-full px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-white text-xs focus:outline-none focus:border-neonv" />
+            <input id="poll-o3-input" type="text" placeholder="Option 3 (optional)" value="Stealth Blade" class="w-full px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-white text-xs focus:outline-none focus:border-neonv" />
+            <button onclick="launchPollFromForm()" class="w-full py-2 rounded-xl bg-gradient-to-r from-neonv to-cyber text-obsidian font-bold text-xs hover:opacity-95 transition-opacity">Launch Poll on Overlay</button>
+          </div>
+        </div>
+
+        <!-- TAB 3: CHAT / BOTS -->
+        <div id="stab-panel-chat" class="hidden space-y-4">
+          <div class="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Auto-Chat Bots</span>
+              <span id="bot-status-label" class="text-[10px] font-mono text-emerald">CHILL</span>
+            </div>
+            <div class="grid grid-cols-4 gap-1">
+              <button onclick="setBotIntensity('off')" data-bot="off" class="bot-btn py-1.5 rounded-lg border border-white/10 bg-white/5 text-[10px] font-semibold">Off</button>
+              <button onclick="setBotIntensity('chill')" data-bot="chill" class="bot-btn py-1.5 rounded-lg border border-emerald/50 bg-emerald/20 text-emerald text-[10px] font-semibold">Chill</button>
+              <button onclick="setBotIntensity('hype')" data-bot="hype" class="bot-btn py-1.5 rounded-lg border border-white/10 bg-white/5 text-[10px] font-semibold">Hype</button>
+              <button onclick="setBotIntensity('chaos')" data-bot="chaos" class="bot-btn py-1.5 rounded-lg border border-white/10 bg-white/5 text-[10px] font-semibold">Chaos</button>
+            </div>
+            <p class="text-[10px] text-slate-400">Simulates realistic viewers & subscribers playing together.</p>
+          </div>
+
+          <div class="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Send Test Chat / Command</div>
+            <div class="flex gap-1.5">
+              <input id="sim-user-input" type="text" value="NovaBlade" class="flex-1 px-2 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs text-white" />
+              <select id="sim-role-select" class="px-2 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs text-cyber">
+                <option value="SUB">SUB</option>
+                <option value="VIP">VIP</option>
+                <option value="VIEWER">VIEWER</option>
+              </select>
+            </div>
+            <div class="flex gap-1.5">
+              <input id="sim-msg-input" type="text" placeholder="!attack or chat message" class="flex-1 px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs text-white focus:outline-none focus:border-cyber" onkeydown="if(event.key==='Enter') sendSimulatedChat()" />
+              <button onclick="sendSimulatedChat()" class="px-3 py-1.5 rounded-lg bg-cyber text-obsidian font-bold text-xs">Send</button>
+            </div>
+            <div class="flex flex-wrap gap-1 pt-1">
+              <button onclick="quickSimCmd('!attack')" class="px-2 py-1 rounded bg-white/10 hover:bg-cyber/20 text-[10px] font-mono text-cyber">!attack</button>
+              <button onclick="quickSimCmd('!crit')" class="px-2 py-1 rounded bg-white/10 hover:bg-neonv/20 text-[10px] font-mono text-neonv">!crit</button>
+              <button onclick="quickSimCmd('!heal')" class="px-2 py-1 rounded bg-white/10 hover:bg-emerald/20 text-[10px] font-mono text-emerald">!heal</button>
+              <button onclick="quickSimCmd('!meteor')" class="px-2 py-1 rounded bg-white/10 hover:bg-amber-500/20 text-[10px] font-mono text-amber-300">!meteor</button>
+              <button onclick="quickSimCmd('!drop 3')" class="px-2 py-1 rounded bg-white/10 hover:bg-cyber/20 text-[10px] font-mono text-cyber">!drop 3</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 4: SHARE / OBS -->
+        <div id="stab-panel-share" class="hidden space-y-4">
+          <div class="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
+            <label class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Room Code</label>
+            <div class="flex gap-1.5">
+              <input id="share-room-input" type="text" value="PLAY-4821" class="flex-1 px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 font-mono text-sm font-bold text-emerald uppercase focus:outline-none focus:border-emerald" />
+              <button onclick="applyRoomCode()" class="px-2.5 py-1.5 rounded-lg bg-emerald/20 border border-emerald/40 text-emerald font-semibold text-[11px]">Set</button>
+              <button onclick="regenerateRoomCode()" title="Random Room" class="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px]">↻</button>
+            </div>
+          </div>
+
+          <div class="flex justify-center p-3 rounded-xl bg-white">
+            <div id="sidebar-qr-container" class="w-32 h-32 flex items-center justify-center"></div>
+          </div>
+
+          <div class="space-y-2">
+            <div>
+              <label class="text-[10px] font-bold uppercase tracking-wider text-cyber block mb-1">Subscriber Controller URL</label>
+              <div class="flex gap-1.5">
+                <input id="url-play-input" readonly class="flex-1 px-2 py-1.5 rounded-lg bg-black/40 border border-white/10 font-mono text-[10px] text-slate-300" />
+                <button onclick="copyFromInput('url-play-input', 'Subscriber link copied!')" class="px-2.5 py-1.5 rounded-lg bg-cyber text-obsidian font-bold text-[10px]">Copy</button>
+              </div>
+            </div>
+            <div>
+              <label class="text-[10px] font-bold uppercase tracking-wider text-neonv block mb-1">OBS Browser Source URL</label>
+              <div class="flex gap-1.5">
+                <input id="url-obs-input" readonly class="flex-1 px-2 py-1.5 rounded-lg bg-black/40 border border-white/10 font-mono text-[10px] text-slate-300" />
+                <button onclick="copyFromInput('url-obs-input', 'OBS URL copied!')" class="px-2.5 py-1.5 rounded-lg bg-neonv text-white font-bold text-[10px]">Copy</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="p-3 rounded-xl bg-white/5 border border-white/10 space-y-1.5 text-[11px] text-slate-300 leading-relaxed">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-amber-300">OBS Setup & Chat Bridge</div>
+            <p>1. In OBS Studio, add a <strong>Browser Source</strong> at <code class="font-mono text-cyber">1920×1080</code> using the OBS URL above.</p>
+            <p>2. <strong>Twitch / YouTube Bridge:</strong> External OAuth chat bots aren't pre-connected in this standalone demo. You can use a webhook bot to forward <code class="font-mono">!commands</code> into this Room Code.</p>
+          </div>
+        </div>
+
+      </div>
+    </aside>
+
+  </main>
+
+  <!-- ==================== FULLSCREEN SUBSCRIBER MODE WRAPPER ==================== -->
+  <div id="fullscreen-play-wrapper" class="hidden w-full h-[calc(100vh-3.5rem)] overflow-y-auto bg-[radial-gradient(ellipse_at_top,#171c33_0%,#090B12_75%)] flex justify-center p-2 sm:p-4">
+    <div id="full-play-mount" class="w-full max-w-md flex flex-col"></div>
+  </div>
+
+  <!-- ==================== APPLICATION SCRIPT ==================== -->
+  <script type="module">
+    // Optional Firebase imports (gracefully degrades if __firebase_config is absent)
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, setDoc, collection, addDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    window.__fbModules = { initializeApp, getAuth, signInAnonymously, signInWithCustomToken, getFirestore, doc, setDoc, collection, addDoc, onSnapshot };
+  </script>
+
+  <script>
+    /*************************************************************************
+     * 1. STATE & CONSTANTS
+     *************************************************************************/
+    const BOSS_ROSTER = [
+      { name: "CYBER KRAKEN", hp: 2500, color: "#22D3EE" },
+      { name: "NEON VALKYRIE", hp: 3800, color: "#A855F7" },
+      { name: "VOID TITAN", hp: 5200, color: "#F43F5E" },
+      { name: "OMEGA HYDRA", hp: 7000, color: "#10B981" },
+    ];
+    const BOT_NAMES = [
+      { name: "VortexGG", role: "SUB", color: "#22D3EE", icon: "⚡" },
+      { name: "PixelQueen", role: "VIP", color: "#A855F7", icon: "👑" },
+      { name: "ShadowWolf", role: "VIEWER", color: "#94A3B8", icon: "🐺" },
+      { name: "CyberMochi", role: "SUB", color: "#10B981", icon: "🔥" },
+      { name: "KaijuHunter", role: "VIEWER", color: "#F59E0B", icon: "🎯" },
+      { name: "LunaDrift", role: "SUB", color: "#EC4899", icon: "🌙" },
+      { name: "ByteRider", role: "VIEWER", color: "#38BDF8", icon: "🚀" },
+    ];
+    const EMOTES = ["🔥", "👑", "💀", "⚡", "🎉", "💜"];
+    const SKY_MULTIPLIERS = [
+      { label: "x1", mult: 1, color: "#64748B" },
+      { label: "x2", mult: 2, color: "#22D3EE" },
+      { label: "JACKPOT", mult: 8, color: "#F59E0B" },
+      { label: "x5", mult: 5, color: "#A855F7" },
+      { label: "x2", mult: 2, color: "#22D3EE" },
+      { label: "x1", mult: 1, color: "#64748B" },
+    ];
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const state = {
+      mode: urlParams.get("mode") || "studio", // 'studio' | 'overlay' | 'play'
+      roomCode: (urlParams.get("room") || "PLAY-4821").toUpperCase(),
+      activeGame: "raid", // 'raid' | 'skydrop'
+      bgMode: "demo", // 'demo' | 'capture' | 'alpha' | 'chroma'
+      soundEnabled: false,
+      botIntensity: "chill", // 'off' | 'chill' | 'hype' | 'chaos'
+      syncStatus: "Local Tab Sync",
+      phoneOpen: false,
+
+      // Boss Raid state
+      bossWave: 1,
+      bossName: BOSS_ROSTER[0].name,
+      bossHp: BOSS_ROSTER[0].hp,
+      bossMaxHp: BOSS_ROSTER[0].hp,
+      teamShield: 100,
+      combo: 1,
+      comboTimer: 0,
+
+      // Sky Drop state
+      selectedLane: 3,
+      lastDropWin: "--",
+
+      // Players / Scores
+      players: {},
+
+      // Active Poll
+      poll: null, // { question, options: [{label, votes}] }
+
+      // Chat History (capped at 40)
+      chat: [],
+
+      // Local Subscriber Profile
+      subProfile: {
+        name: "YouPlayer",
+        role: "SUB",
+        icon: "⚡",
+        color: "#22D3EE",
+        ultimateCharge: 45,
+        cooldowns: { attack: 0, crit: 0, heal: 0, meteor: 0, drop: 0, goldDrop: 0 },
+      },
+    };
+
+    // FX Canvas Entities (capped for rock-solid 60 FPS)
+    let projectiles = [];
+    let particles = [];
+    let floatingTexts = [];
+    let dropOrbs = [];
+    let pegs = [];
+    let bossHitFlash = 0;
+
+    let botTimer = null;
+    let bc = null;
+    let fbDb = null;
+    let fbUser = null;
+    let fbUnsub = null;
+    let captureStream = null;
+    let audioCtx = null;
+
+    /*************************************************************************
+     * 2. WEB AUDIO SYNTHESIZED MICRO-SFX (Zero external URLs)
+     *************************************************************************/
+    function playSfx(type) {
+      if (!state.soundEnabled) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        if (type === "hit") {
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(240 + Math.random() * 80, now);
+          osc.frequency.exponentialRampToValueAtTime(90, now + 0.08);
+          gain.gain.setValueAtTime(0.08, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+          osc.start(now); osc.stop(now + 0.09);
+        } else if (type === "crit") {
+          osc.type = "sawtooth";
+          osc.frequency.setValueAtTime(520, now);
+          osc.frequency.exponentialRampToValueAtTime(140, now + 0.16);
+          gain.gain.setValueAtTime(0.09, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+          osc.start(now); osc.stop(now + 0.17);
+        } else if (type === "bounce") {
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(480 + Math.random() * 200, now);
+          gain.gain.setValueAtTime(0.03, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+          osc.start(now); osc.stop(now + 0.05);
+        } else if (type === "win") {
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(440, now);
+          osc.frequency.setValueAtTime(660, now + 0.08);
+          osc.frequency.setValueAtTime(880, now + 0.16);
+          gain.gain.setValueAtTime(0.09, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+          osc.start(now); osc.stop(now + 0.35);
+        }
+      } catch (_) {}
+    }
+
+    function toggleSound() {
+      state.soundEnabled = !state.soundEnabled;
+      document.getElementById("sound-icon-off").classList.toggle("hidden", state.soundEnabled);
+      document.getElementById("sound-icon-on").classList.toggle("hidden", !state.soundEnabled);
+      if (state.soundEnabled) playSfx("win");
+      showToast(state.soundEnabled ? "Sound FX enabled" : "Sound FX muted");
+    }
+
+    /*************************************************************************
+     * 3. REAL-TIME SYNC LAYER (BroadcastChannel + Optional Firebase)
+     *************************************************************************/
+    function initSync() {
+      // Always initialize BroadcastChannel for instant multi-tab / side-by-side sync
+      try {
+        if (bc) bc.close();
+        bc = new BroadcastChannel("streamplay_" + state.roomCode);
+        bc.onmessage = (ev) => handleIncomingEvent(ev.data, false);
+        updateSyncBadge("Local Tab Sync", "#10B981");
+      } catch (_) {
+        updateSyncBadge("Demo Mode", "#F59E0B");
+      }
+
+      // Optional Firebase sync if environment provides __firebase_config
+      try {
+        if (typeof __firebase_config !== "undefined" && window.__fbModules) {
+          const { initializeApp, getAuth, signInAnonymously, signInWithCustomToken, getFirestore, collection, onSnapshot } = window.__fbModules;
+          const appId = typeof __app_id !== "undefined" ? __app_id : "streamplay-default";
+          const config = JSON.parse(__firebase_config);
+          const app = initializeApp(config);
+          const auth = getAuth(app);
+          fbDb = getFirestore(app);
+
+          const doAuth = async () => {
+            if (typeof __initial_auth_token !== "undefined" && __initial_auth_token) {
+              await signInWithCustomToken(auth, __initial_auth_token);
+            } else {
+              await signInAnonymously(auth);
+            }
+            fbUser = auth.currentUser;
+            if (!fbUser) return;
+            updateSyncBadge("Live Sync", "#22D3EE");
+
+            const eventsCol = collection(fbDb, "artifacts", appId, "public", "data", `sp_${state.roomCode}_events`);
+            if (fbUnsub) fbUnsub();
+            fbUnsub = onSnapshot(eventsCol, (snap) => {
+              snap.docChanges().forEach((change) => {
+                if (change.type === "added") {
+                  const data = change.doc.data();
+                  if (data && data.ts && Date.now() - data.ts < 8000 && data.origin !== window.__clientId) {
+                    handleIncomingEvent(data, false);
+                  }
+                }
+              });
+            }, () => {
+              updateSyncBadge("Local Tab Sync", "#10B981");
+            });
+          };
+          doAuth().catch(() => updateSyncBadge("Local Tab Sync", "#10B981"));
+        }
+      } catch (_) {
+        updateSyncBadge("Local Tab Sync", "#10B981");
+      }
+    }
+    window.__clientId = Math.random().toString(36).slice(2, 10);
+
+    function emitEvent(payload) {
+      const msg = { ...payload, ts: Date.now(), origin: window.__clientId };
+      handleIncomingEvent(msg, true);
+      try { if (bc) bc.postMessage(msg); } catch (_) {}
+      try {
+        if (fbDb && fbUser && window.__fbModules) {
+          const appId = typeof __app_id !== "undefined" ? __app_id : "streamplay-default";
+          const col = window.__fbModules.collection(fbDb, "artifacts", appId, "public", "data", `sp_${state.roomCode}_events`);
+          window.__fbModules.addDoc(col, msg).catch(() => {});
+        }
+      } catch (_) {}
+    }
+
+    function updateSyncBadge(label, hex) {
+      state.syncStatus = label;
+      const lbl = document.getElementById("sync-label");
+      const dot = document.getElementById("sync-dot");
+      if (lbl) lbl.textContent = label;
+      if (dot) dot.style.backgroundColor = hex;
+    }
+
+    function handleIncomingEvent(ev) {
+      if (!ev || !ev.type) return;
+      if (ev.type === "chat") {
+        addChatMessage(ev.user, ev.role, ev.color, ev.text);
+        parseCommand(ev.user, ev.role, ev.color, ev.icon || "⚡", ev.text);
+      } else if (ev.type === "action") {
+        executeGameAction(ev.user, ev.role, ev.color, ev.icon || "⚡", ev.action, ev.lane);
+      } else if (ev.type === "emote") {
+        spawnEmoteBurst(ev.emote);
+      } else if (ev.type === "poll_vote") {
+        castPollVote(ev.optionIndex);
+      } else if (ev.type === "poll_launch") {
+        state.poll = ev.poll;
+        renderPollUI();
+      } else if (ev.type === "game_switch") {
+        if (state.activeGame !== ev.game) {
+          state.activeGame = ev.game;
+          syncGameUI();
+        }
+      }
+    }
+
+    /*************************************************************************
+     * 4. CORE GAME LOGIC (CROWD BOSS RAID & SKY DROP ARENA)
+     *************************************************************************/
+    function ensurePlayer(name, role, color, icon) {
+      if (!state.players[name]) {
+        state.players[name] = { name, role: role || "VIEWER", color: color || "#22D3EE", icon: icon || "⚡", score: 0 };
+      }
+      return state.players[name];
+    }
+
+    function parseCommand(user, role, color, icon, text) {
+      const clean = (text || "").trim().toLowerCase();
+      if (clean === "!join") {
+        ensurePlayer(user, role, color, icon);
+        renderLeaderboard();
+      } else if (clean === "!attack") {
+        executeGameAction(user, role, color, icon, "attack");
+      } else if (clean === "!crit") {
+        executeGameAction(user, role, color, icon, "crit");
+      } else if (clean === "!heal") {
+        executeGameAction(user, role, color, icon, "heal");
+      } else if (clean === "!meteor") {
+        executeGameAction(user, role, color, icon, "meteor");
+      } else if (clean.startsWith("!drop")) {
+        const lane = parseInt(clean.split(" ")[1], 10) || (1 + Math.floor(Math.random() * 5));
+        executeGameAction(user, role, color, icon, "drop", Math.max(1, Math.min(5, lane)));
+      } else if (clean.startsWith("!poll") || clean.startsWith("!vote")) {
+        const idx = (parseInt(clean.split(" ")[1], 10) || 1) - 1;
+        castPollVote(idx);
+      }
+    }
+
+    function executeGameAction(user, role, color, icon, action, lane) {
+      const p = ensurePlayer(user, role, color, icon);
+      const canvas = document.getElementById("overlay-fx-canvas");
+      const w = canvas.width || 960;
+      const h = canvas.height || 540;
+
+      if (action === "drop" || action === "goldDrop") {
+        const chosenLane = Math.max(1, Math.min(5, lane || 3));
+        const isGold = action === "goldDrop";
+        if (dropOrbs.length < 35) {
+          dropOrbs.push({
+            x: (w * 0.16) + ((chosenLane - 0.5) / 5) * (w * 0.68) + (Math.random() - 0.5) * 8,
+            y: h * 0.15,
+            vx: (Math.random() - 0.5) * 1.4,
+            vy: 0,
+            r: isGold ? 11 : 8,
+            color: isGold ? "#F59E0B" : color,
+            user,
+            isGold,
+          });
+        }
+        p.score += isGold ? 15 : 5;
+        renderLeaderboard();
+        return;
+      }
+
+      // Boss Raid actions
+      const isSubBoost = role === "SUB" || role === "VIP";
+      let dmg = 0;
+      let labelColor = "#22D3EE";
+
+      if (action === "attack") {
+        dmg = Math.round((45 + Math.random() * 25) * (isSubBoost ? 1.25 : 1));
+        labelColor = color;
+        spawnProjectile(w * (0.18 + Math.random() * 0.64), h * 0.88, w * 0.5, h * 0.12, labelColor, dmg, user, false);
+        playSfx("hit");
+      } else if (action === "crit") {
+        dmg = Math.round((110 + Math.random() * 55) * (isSubBoost ? 1.35 : 1));
+        labelColor = "#A855F7";
+        spawnProjectile(w * (0.18 + Math.random() * 0.64), h * 0.88, w * 0.5, h * 0.12, labelColor, dmg, user, true);
+        triggerShake();
+        playSfx("crit");
+      } else if (action === "meteor") {
+        dmg = Math.round(240 + Math.random() * 90);
+        labelColor = "#F59E0B";
+        spawnProjectile(w * (0.1 + Math.random() * 0.8), 0, w * 0.5, h * 0.14, labelColor, dmg, user, true);
+        triggerShake();
+        playSfx("crit");
+      } else if (action === "heal") {
+        state.teamShield = Math.min(100, state.teamShield + 14);
+        p.score += 35;
+        floatingTexts.push({
+          x: w * 0.5 + (Math.random() - 0.5) * 80,
+          y: h * 0.22,
+          text: `+14% SHIELD (${user})`,
+          color: "#10B981",
+          life: 1.0,
+          size: 14,
+        });
+        updateBossHUD();
+        renderLeaderboard();
+        playSfx("bounce");
+        return;
+      }
+
+      p.score += Math.round(dmg * 0.45);
+      state.combo = Math.min(12, state.combo + 1);
+      state.comboTimer = 4.5;
+      if (user === state.subProfile.name) {
+        state.subProfile.ultimateCharge = Math.min(100, state.subProfile.ultimateCharge + 14);
+      }
+      renderLeaderboard();
+    }
+
+    function applyBossDamage(dmg, isCrit, x, y) {
+      state.bossHp = Math.max(0, state.bossHp - dmg);
+      bossHitFlash = 0.22;
+      spawnBurst(x, y, isCrit ? "#A855F7" : "#22D3EE", isCrit ? 18 : 10);
+      floatingTexts.push({
+        x: x + (Math.random() - 0.5) * 60,
+        y: y + 18,
+        text: isCrit ? `CRIT -${dmg}!` : `-${dmg}`,
+        color: isCrit ? "#F59E0B" : "#22D3EE",
+        life: 1.0,
+        size: isCrit ? 18 : 14,
+      });
+
+      if (state.bossHp <= 0) {
+        spawnBurst(x, y, "#10B981", 32);
+        spawnBurst(x, y, "#F59E0B", 24);
+        playSfx("win");
+        addChatMessage("SYSTEM", "MOD", "#10B981", `🎉 BOSS DEFEATED! Wave ${state.bossWave} cleared!`);
+        resetBoss(true);
+      }
+      updateBossHUD();
+      updateSubHeaders();
+    }
+
+    function resetBoss(nextWave) {
+      if (nextWave) state.bossWave += 1;
+      const tpl = BOSS_ROSTER[(state.bossWave - 1) % BOSS_ROSTER.length];
+      const scale = 1 + Math.floor((state.bossWave - 1) / BOSS_ROSTER.length) * 0.5;
+      state.bossName = tpl.name;
+      state.bossMaxHp = Math.round(tpl.hp * scale);
+      state.bossHp = state.bossMaxHp;
+      state.teamShield = 100;
+      updateBossHUD();
+      updateSubHeaders();
+    }
+
+    function updateBossHUD() {
+      const pct = Math.max(0, Math.min(100, (state.bossHp / state.bossMaxHp) * 100));
+      document.getElementById("boss-wave").textContent = state.bossWave;
+      document.getElementById("boss-name").textContent = state.bossName;
+      document.getElementById("boss-hp-text").textContent = state.bossHp.toLocaleString();
+      document.getElementById("boss-hp-max").textContent = state.bossMaxHp.toLocaleString();
+      document.getElementById("boss-hp-fill").style.width = pct + "%";
+      document.getElementById("boss-phase-badge").textContent = pct < 35 ? "ENRAGED" : pct < 70 ? "PHASE 2" : "PHASE 1";
+      document.getElementById("team-shield-val").textContent = state.teamShield;
+      document.getElementById("raid-combo").textContent = state.combo;
+    }
+
+    function spawnProjectile(sx, sy, tx, ty, color, dmg, user, isCrit) {
+      if (projectiles.length > 40) return;
+      projectiles.push({ x: sx, y: sy, sx, sy, tx, ty, t: 0, speed: isCrit ? 2.4 : 2.9, color, dmg, user, isCrit });
+    }
+
+    function spawnBurst(x, y, color, count) {
+      for (let i = 0; i < count; i++) {
+        if (particles.length >= 120) particles.shift();
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 1.5 + Math.random() * 4.2;
+        particles.push({
+          x, y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: 1.0,
+          r: 2 + Math.random() * 3.5,
+          color,
+        });
+      }
+    }
+
+    function triggerShake() {
+      const stage = document.getElementById("broadcast-stage");
+      stage.classList.remove("shake-active");
+      void stage.offsetWidth;
+      stage.classList.add("shake-active");
+    }
+
+    function spawnEmoteBurst(emote) {
+      const layer = document.getElementById("emote-layer");
+      if (!layer) return;
+      const el = document.createElement("div");
+      el.className = "emote-burst absolute bottom-0 text-2xl sm:text-3xl drop-shadow";
+      el.style.right = `${Math.random() * 54}px`;
+      el.textContent = emote;
+      layer.appendChild(el);
+      setTimeout(() => el.remove(), 2700);
+    }
+
+    /*************************************************************************
+     * 5. RENDERING LOOPS (DEMO GAME FOOTAGE + OVERLAY FX CANVAS)
+     *************************************************************************/
+    function resizeCanvases() {
+      const stage = document.getElementById("broadcast-stage");
+      if (!stage) return;
+      const rect = stage.getBoundingClientRect();
+      const w = Math.max(320, Math.floor(rect.width));
+      const h = Math.max(180, Math.floor(rect.height));
+      const demoC = document.getElementById("demo-game-canvas");
+      const fxC = document.getElementById("overlay-fx-canvas");
+      demoC.width = w; demoC.height = h;
+      fxC.width = w; fxC.height = h;
+
+      // Rebuild Sky Drop pegs
+      pegs = [];
+      const rows = 5;
+      const cols = 7;
+      for (let r = 0; r < rows; r++) {
+        const y = h * (0.28 + r * 0.11);
+        const offset = (r % 2) * (w * 0.045);
+        for (let c = 0; c < cols; c++) {
+          const x = w * 0.16 + c * (w * 0.113) + offset * 0.5;
+          pegs.push({ x, y, r: 4.5 });
+        }
+      }
+    }
+
+    let demoTick = 0;
+    function renderDemoGame(ctx, w, h) {
+      demoTick += 0.016;
+      // Deep cyber arena backdrop
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, "#0b1124");
+      grad.addColorStop(0.55, "#111936");
+      grad.addColorStop(1, "#090d1b");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Perspective scrolling synth grid
+      ctx.strokeStyle = "rgba(34, 211, 238, 0.11)";
+      ctx.lineWidth = 1;
+      const gridY = (demoTick * 38) % 40;
+      for (let y = h * 0.45 + gridY; y < h; y += 40) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+      }
+      for (let i = -8; i <= 8; i++) {
+        ctx.beginPath();
+        ctx.moveTo(w * 0.5 + i * 32, h * 0.45);
+        ctx.lineTo(w * 0.5 + i * 130, h);
+        ctx.stroke();
+      }
+
+      // Subtle glowing target / arena ship silhouette in center
+      const cx = w * 0.5 + Math.sin(demoTick * 1.1) * (w * 0.09);
+      const cy = h * 0.56 + Math.cos(demoTick * 1.7) * (h * 0.04);
+      const halo = ctx.createRadialGradient(cx, cy, 4, cx, cy, 64);
+      halo.addColorStop(0, "rgba(168, 85, 247, 0.35)");
+      halo.addColorStop(1, "rgba(168, 85, 247, 0)");
+      ctx.fillStyle = halo;
+      ctx.beginPath(); ctx.arc(cx, cy, 64, 0, Math.PI * 2); ctx.fill();
+
+      // Subtle corner "DEMO GAME" label
+      ctx.fillStyle = "rgba(255,255,255,0.16)";
+      ctx.font = "600 10px 'JetBrains Mono', monospace";
+      ctx.fillText("BUILT-IN DEMO GAME FOOTAGE", w * 0.5 - 82, h * 0.52);
+    }
+
+    function renderOverlayFX(ctx, w, h) {
+      ctx.clearRect(0, 0, w, h);
+
+      // Boss hit flash tint at top
+      if (bossHitFlash > 0) {
+        ctx.fillStyle = `rgba(244, 63, 94, ${bossHitFlash * 0.35})`;
+        ctx.fillRect(0, 0, w, h * 0.22);
+        bossHitFlash = Math.max(0, bossHitFlash - 0.016);
+      }
+
+      // SKY DROP ARENA rendering
+      if (state.activeGame === "skydrop") {
+        // Pegs
+        ctx.fillStyle = "rgba(255, 255, 255, 0.35)";
+        pegs.forEach((peg) => {
+          ctx.beginPath(); ctx.arc(peg.x, peg.y, peg.r, 0, Math.PI * 2); ctx.fill();
+        });
+
+        // Bottom multiplier buckets
+        const bw = (w * 0.68) / SKY_MULTIPLIERS.length;
+        const bxStart = w * 0.16;
+        const by = h - 34;
+        SKY_MULTIPLIERS.forEach((m, i) => {
+          const x = bxStart + i * bw;
+          ctx.fillStyle = "rgba(17, 21, 36, 0.85)";
+          ctx.strokeStyle = m.color;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.roundRect(x + 2, by, bw - 4, 24, 6);
+          ctx.fill(); ctx.stroke();
+          ctx.fillStyle = m.color;
+          ctx.font = "700 11px 'JetBrains Mono', monospace";
+          ctx.textAlign = "center";
+          ctx.fillText(m.label, x + bw / 2, by + 16);
+        });
+        ctx.textAlign = "left";
+
+        // Update & draw orbs
+        for (let i = dropOrbs.length - 1; i >= 0; i--) {
+          const o = dropOrbs[i];
+          o.vy += 0.22;
+          o.x += o.vx;
+          o.y += o.vy;
+
+          pegs.forEach((peg) => {
+            const dx = o.x - peg.x;
+            const dy = o.y - peg.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist < o.r + peg.r) {
+              const nx = dx / (dist || 1);
+              const ny = dy / (dist || 1);
+              o.x = peg.x + nx * (o.r + peg.r);
+              o.y = peg.y + ny * (o.r + peg.r);
+              o.vx = nx * 2.2 + (Math.random() - 0.5) * 1.1;
+              o.vy = Math.abs(ny * -1.4);
+              playSfx("bounce");
+            }
+          });
+
+          ctx.fillStyle = o.color;
+          ctx.shadowColor = o.color;
+          ctx.shadowBlur = 10;
+          ctx.beginPath(); ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2); ctx.fill();
+          ctx.shadowBlur = 0;
+
+          if (o.y >= h - 36) {
+            const idx = Math.max(0, Math.min(SKY_MULTIPLIERS.length - 1, Math.floor((o.x - bxStart) / bw)));
+            const slot = SKY_MULTIPLIERS[idx];
+            const pts = (o.isGold ? 200 : 100) * slot.mult;
+            const pl = ensurePlayer(o.user, "SUB", o.color, "🟣");
+            pl.score += pts;
+            state.lastDropWin = `${o.user} +${pts} (${slot.label})`;
+            document.getElementById("skydrop-last-win").textContent = state.lastDropWin;
+            spawnBurst(o.x, h - 34, slot.color, 12);
+            floatingTexts.push({ x: o.x, y: h - 46, text: `+${pts}`, color: slot.color, life: 1.0, size: 14 });
+            dropOrbs.splice(i, 1);
+            renderLeaderboard();
+            playSfx(slot.mult >= 5 ? "win" : "hit");
+          }
+        }
+        document.getElementById("skydrop-orb-count").textContent = dropOrbs.length;
+      }
+
+      // Update & draw projectiles (Boss Raid)
+      for (let i = projectiles.length - 1; i >= 0; i--) {
+        const pr = projectiles[i];
+        pr.t += 0.016 * pr.speed;
+        const u = Math.min(1, pr.t);
+        pr.x = pr.sx + (pr.tx - pr.sx) * u;
+        pr.y = pr.sy + (pr.ty - pr.sy) * u - Math.sin(u * Math.PI) * 35;
+
+        ctx.fillStyle = pr.color;
+        ctx.shadowColor = pr.color;
+        ctx.shadowBlur = 12;
+        ctx.beginPath(); ctx.arc(pr.x, pr.y, pr.isCrit ? 7 : 4.5, 0, Math.PI * 2); ctx.fill();
+        ctx.shadowBlur = 0;
+
+        if (u >= 1) {
+          applyBossDamage(pr.dmg, pr.isCrit, pr.tx, pr.ty);
+          projectiles.splice(i, 1);
+        }
+      }
+
+      // Particles
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx; p.y += p.vy; p.life -= 0.025;
+        if (p.life <= 0) { particles.splice(i, 1); continue; }
+        ctx.globalAlpha = p.life;
+        ctx.fillStyle = p.color;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // Floating damage/score numbers
+      for (let i = floatingTexts.length - 1; i >= 0; i--) {
+        const ft = floatingTexts[i];
+        ft.y -= 0.9; ft.life -= 0.018;
+        if (ft.life <= 0) { floatingTexts.splice(i, 1); continue; }
+        ctx.globalAlpha = ft.life;
+        ctx.fillStyle = ft.color;
+        ctx.font = `700 ${ft.size}px 'JetBrains Mono', monospace`;
+        ctx.textAlign = "center";
+        ctx.fillText(ft.text, ft.x, ft.y);
+      }
+      ctx.globalAlpha = 1;
+      ctx.textAlign = "left";
+
+      // Combo decay
+      if (state.comboTimer > 0) {
+        state.comboTimer -= 0.016;
+        if (state.comboTimer <= 0) {
+          state.combo = 1;
+          document.getElementById("raid-combo").textContent = "1";
+        }
+      }
+    }
+
+    function mainLoop() {
+      const demoC = document.getElementById("demo-game-canvas");
+      const fxC = document.getElementById("overlay-fx-canvas");
+      if (demoC && state.bgMode === "demo" && state.mode !== "overlay") {
+        renderDemoGame(demoC.getContext("2d"), demoC.width, demoC.height);
+      }
+      if (fxC) {
+        renderOverlayFX(fxC.getContext("2d"), fxC.width, fxC.height);
+      }
+      requestAnimationFrame(mainLoop);
+    }
+
+    /*************************************************************************
+     * 6. UI RENDERERS (CHAT, LEADERBOARD, POLL, QR, SUBSCRIBER SCREEN)
+     *************************************************************************/
+    function addChatMessage(user, role, color, text) {
+      const feed = document.getElementById("stage-chat-feed");
+      if (!feed) return;
+      const badgeClass =
+        role === "SUB" ? "bg-cyber/20 text-cyber border-cyber/40" :
+        role === "VIP" ? "bg-neonv/20 text-neonv border-neonv/40" :
+        role === "MOD" ? "bg-emerald/20 text-emerald border-emerald/40" :
+        "bg-white/10 text-slate-300 border-white/15";
+
+      const isCmd = text.trim().startsWith("!");
+      const row = document.createElement("div");
+      row.className = "chat-item flex flex-wrap items-baseline gap-1";
+      row.innerHTML = `
+        <span class="px-1 py-[1px] rounded border text-[8px] font-bold font-mono ${badgeClass}">${role}</span>
+        <span class="font-semibold" style="color:${color || '#E2E8F0'}">${escapeHtml(user)}:</span>
+        <span class="${isCmd ? 'text-cyber font-mono font-semibold' : 'text-slate-200'}">${escapeHtml(text)}</span>
+      `;
+      feed.appendChild(row);
+      while (feed.children.length > 40) feed.removeChild(feed.firstChild);
+      feed.scrollTop = feed.scrollHeight;
+    }
+
+    function renderLeaderboard() {
+      const list = document.getElementById("leaderboard-list");
+      const sorted = Object.values(state.players).sort((a, b) => b.score - a.score).slice(0, 5);
+      document.getElementById("lb-player-count").textContent = `${Object.keys(state.players).length} live`;
+      if (sorted.length === 0) {
+        list.innerHTML = `<li class="text-slate-400 text-[10px] italic">Waiting for players...</li>`;
+        return;
+      }
+      list.innerHTML = sorted.map((p, i) => `
+        <li class="flex items-center justify-between gap-1.5">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="font-mono text-[10px] ${i === 0 ? 'text-amber-300 font-bold' : 'text-slate-400'}">${i + 1}.</span>
+            <span class="truncate font-medium" style="color:${p.color}">${escapeHtml(p.name)}</span>
+          </div>
+          <span class="font-mono text-[10px] font-bold text-white">${p.score.toLocaleString()}</span>
+        </li>
+      `).join("");
+      updateSubHeaders();
+    }
+
+    function launchPollFromForm() {
+      const q = document.getElementById("poll-q-input").value.trim() || "Vote now!";
+      const opts = [
+        document.getElementById("poll-o1-input").value.trim(),
+        document.getElementById("poll-o2-input").value.trim(),
+        document.getElementById("poll-o3-input").value.trim(),
+      ].filter(Boolean).map((label) => ({ label, votes: 0 }));
+      if (opts.length < 2) { showToast("Add at least 2 poll options"); return; }
+      emitEvent({ type: "poll_launch", poll: { question: q, options: opts } });
+      showToast("Live poll launched!");
+    }
+
+    function castPollVote(idx) {
+      if (!state.poll || !state.poll.options[idx]) return;
+      state.poll.options[idx].votes += 1;
+      renderPollUI();
+    }
+
+    function closePoll() {
+      state.poll = null;
+      document.getElementById("widget-poll").classList.add("hidden");
+      renderSubscriberPoll();
+    }
+
+    function renderPollUI() {
+      const widget = document.getElementById("widget-poll");
+      if (!state.poll) { widget.classList.add("hidden"); renderSubscriberPoll(); return; }
+      widget.classList.remove("hidden");
+      document.getElementById("poll-question").textContent = state.poll.question;
+      const total = state.poll.options.reduce((s, o) => s + o.votes, 0);
+      document.getElementById("poll-total-votes").textContent = `${total} votes`;
+      document.getElementById("poll-options-container").innerHTML = state.poll.options.map((o, i) => {
+        const pct = total > 0 ? Math.round((o.votes / total) * 100) : 0;
+        return `
+          <div class="relative rounded-lg bg-black/40 border border-white/10 overflow-hidden px-2 py-1">
+            <div class="absolute inset-y-0 left-0 bg-neonv/30 transition-all duration-300" style="width:${pct}%"></div>
+            <div class="relative flex justify-between text-[10px]">
+              <span class="font-medium text-white">${i + 1}. ${escapeHtml(o.label)}</span>
+              <span class="font-mono text-cyber font-bold">${pct}%</span>
+            </div>
+          </div>`;
+      }).join("");
+      renderSubscriberPoll();
+    }
+
+    function generateQR(containerId, text) {
+      const el = document.getElementById(containerId);
+      if (!el) return;
+      el.innerHTML = "";
+      if (window.QRCode) {
+        try {
+          new QRCode(el, { text, width: el.clientWidth || 108, height: el.clientHeight || 108, colorDark: "#090B12", colorLight: "#FFFFFF", correctLevel: QRCode.CorrectLevel.M });
+          return;
+        } catch (_) {}
+      }
+      // Clean SVG fallback
+      el.innerHTML = `<svg viewBox="0 0 24 24" class="w-4/5 h-4/5 text-obsidian" fill="currentColor"><path d="M3 3h8v8H3V3zm2 2v4h4V5H5zm8-2h8v8h-8V3zm2 2v4h4V5h-4zM3 13h8v8H3v-8zm2 2v4h4v-4H5zm10 0h2v2h-2v-2zm4 0h2v2h-2v-2zm-4 4h2v2h-2v-2zm4 0h2v2h-2v-2zm-2-2h2v2h-2v-2z"/></svg>`;
+    }
+
+    function refreshShareLinks() {
+      const base = window.location.href.split("?")[0];
+      const playUrl = `${base}?mode=play&room=${state.roomCode}`;
+      const obsUrl = `${base}?mode=overlay&room=${state.roomCode}`;
+      document.getElementById("header-room-code").textContent = state.roomCode;
+      document.getElementById("stage-room-code").textContent = state.roomCode;
+      document.getElementById("share-room-input").value = state.roomCode;
+      document.getElementById("url-play-input").value = playUrl;
+      document.getElementById("url-obs-input").value = obsUrl;
+      generateQR("stage-qr-container", playUrl);
+      generateQR("sidebar-qr-container", playUrl);
+    }
+
+    // Build reusable Subscriber Companion Controller UI
+    function renderSubscriberController(mountId) {
+      const mount = document.getElementById(mountId);
+      if (!mount) return;
+      const p = state.subProfile;
+      mount.innerHTML = `
+        <div class="p-3.5 space-y-3.5 text-xs flex-1 flex flex-col">
+          <!-- Profile / Role Bar -->
+          <div class="p-2.5 rounded-2xl bg-white/5 border border-white/10 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="flex items-center gap-1.5 text-[10px] font-mono text-emerald">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald live-dot"></span>
+                ROOM ${state.roomCode}
+              </span>
+              <span class="text-[10px] font-mono text-slate-400">SCORE: <strong class="sub-score-val text-white">0</strong></span>
+            </div>
+            <div class="flex gap-1.5">
+              <input value="${escapeHtml(p.name)}" oninput="state.subProfile.name=this.value||'Player'" placeholder="Nickname" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-black/40 border border-white/10 text-white text-xs focus:outline-none focus:border-cyber" />
+              <select onchange="state.subProfile.role=this.value" class="px-2 py-1.5 rounded-xl bg-black/40 border border-white/10 text-cyber text-[11px] font-semibold">
+                <option value="SUB" ${p.role === 'SUB' ? 'selected' : ''}>SUB</option>
+                <option value="VIP" ${p.role === 'VIP' ? 'selected' : ''}>VIP</option>
+                <option value="VIEWER" ${p.role === 'VIEWER' ? 'selected' : ''}>VIEWER</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Live Boss / Arena Status Card -->
+          <div class="p-2.5 rounded-2xl bg-gradient-to-br from-slatehud to-obsidian border border-white/10">
+            <div class="flex justify-between items-center text-[10px] mb-1">
+              <span class="font-display font-bold text-white sub-boss-name">${state.bossName}</span>
+              <span class="font-mono text-cyber sub-boss-hp">${state.bossHp}/${state.bossMaxHp}</span>
+            </div>
+            <div class="w-full h-2 rounded-full bg-black/50 overflow-hidden">
+              <div class="sub-boss-bar h-full bg-gradient-to-r from-rose-500 via-neonv to-cyber transition-all" style="width:${(state.bossHp / state.bossMaxHp) * 100}%"></div>
+            </div>
+          </div>
+
+          <!-- Crowd Boss Raid Controls -->
+          <div class="sub-raid-controls ${state.activeGame === 'raid' ? '' : 'hidden'} grid grid-cols-2 gap-2">
+            <button onclick="triggerSubAction('attack')" class="relative overflow-hidden py-4 px-2 rounded-2xl bg-cyber/20 hover:bg-cyber/30 active:scale-95 border border-cyber/40 text-cyber font-display font-bold text-sm transition-all">
+              ⚔️ Strike
+              <div class="text-[9px] font-mono font-normal text-slate-300 mt-0.5">!attack</div>
+            </button>
+            <button onclick="triggerSubAction('crit')" class="relative overflow-hidden py-4 px-2 rounded-2xl bg-neonv/20 hover:bg-neonv/30 active:scale-95 border border-neonv/40 text-neonv font-display font-bold text-sm transition-all">
+              💜 Crit Slash
+              <div class="text-[9px] font-mono font-normal text-slate-300 mt-0.5">[SUB] Perk</div>
+            </button>
+            <button onclick="triggerSubAction('heal')" class="relative overflow-hidden py-3.5 px-2 rounded-2xl bg-emerald/20 hover:bg-emerald/30 active:scale-95 border border-emerald/40 text-emerald font-display font-bold text-sm transition-all">
+              🛡️ Team Heal
+              <div class="text-[9px] font-mono font-normal text-slate-300 mt-0.5">!heal</div>
+            </button>
+            <button onclick="triggerSubAction('meteor')" class="relative overflow-hidden py-3.5 px-2 rounded-2xl bg-amber-500/20 hover:bg-amber-500/30 active:scale-95 border border-amber-400/40 text-amber-300 font-display font-bold text-sm transition-all">
+              ☄️ Meteor Ult
+              <div class="text-[9px] font-mono font-normal text-slate-300 mt-0.5">Charge: <span class="sub-ult-val">${p.ultimateCharge}</span>%</div>
+            </button>
+          </div>
+
+          <!-- Sky Drop Arena Controls -->
+          <div class="sub-drop-controls ${state.activeGame === 'skydrop' ? '' : 'hidden'} space-y-2.5">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 text-center">Select Drop Lane</div>
+            <div class="grid grid-cols-5 gap-1.5">
+              ${[1,2,3,4,5].map(l => `<button onclick="selectSubLane(${l})" class="lane-btn-${l} py-2.5 rounded-xl border ${state.selectedLane===l ? 'border-cyber bg-cyber/25 text-cyber' : 'border-white/10 bg-white/5 text-slate-300'} font-mono font-bold text-sm">${l}</button>`).join("")}
+            </div>
+            <button onclick="triggerSubAction('drop')" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-cyber to-emerald text-obsidian font-display font-bold text-sm active:scale-95 transition-transform">
+              🟣 DROP ORB
+            </button>
+            <button onclick="triggerSubAction('goldDrop')" class="w-full py-2.5 rounded-2xl bg-amber-500/20 border border-amber-400/40 text-amber-300 font-display font-bold text-xs active:scale-95 transition-transform">
+              ✨ x2 Golden Orb [SUB]
+            </button>
+          </div>
+
+          <!-- Active Poll Voting Card -->
+          <div class="sub-poll-mount"></div>
+
+          <!-- Quick Chat & Emotes -->
+          <div class="mt-auto space-y-2 pt-2 border-t border-white/10">
+            <div class="flex justify-between gap-1">
+              ${EMOTES.map(em => `<button onclick="sendSubEmote('${em}')" class="flex-1 py-2 rounded-xl bg-white/5 hover:bg-white/15 active:scale-90 text-lg transition-all">${em}</button>`).join("")}
+            </div>
+            <div class="flex gap-1.5">
+              <input id="${mountId}-chat-input" type="text" placeholder="Say something to stream..." class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-white focus:outline-none focus:border-cyber" onkeydown="if(event.key==='Enter') sendSubChat('${mountId}-chat-input')" />
+              <button onclick="sendSubChat('${mountId}-chat-input')" class="px-3.5 py-2 rounded-xl bg-cyber text-obsidian font-bold text-xs">Send</button>
+            </div>
+          </div>
+        </div>
+      `;
+      renderSubscriberPoll();
+    }
+
+    function renderSubscriberPoll() {
+      document.querySelectorAll(".sub-poll-mount").forEach((el) => {
+        if (!state.poll) { el.innerHTML = ""; return; }
+        el.innerHTML = `
+          <div class="p-2.5 rounded-2xl bg-neonv/10 border border-neonv/30 space-y-1.5">
+            <div class="text-[10px] font-bold text-neonv uppercase">📊 Tap to Vote</div>
+            <div class="text-xs font-semibold text-white">${escapeHtml(state.poll.question)}</div>
+            <div class="space-y-1">
+              ${state.poll.options.map((o, i) => `
+                <button onclick="emitEvent({type:'poll_vote', optionIndex:${i}})" class="w-full text-left px-2.5 py-1.5 rounded-lg bg-black/40 hover:bg-neonv/25 border border-white/10 text-xs text-white flex justify-between">
+                  <span>${i + 1}. ${escapeHtml(o.label)}</span>
+                  <span class="font-mono text-cyber">${o.votes}</span>
+                </button>`).join("")}
+            </div>
+          </div>`;
+      });
+    }
+
+    function updateSubHeaders() {
+      const myScore = state.players[state.subProfile.name]?.score || 0;
+      const pct = Math.max(0, Math.min(100, (state.bossHp / state.bossMaxHp) * 100));
+      document.querySelectorAll(".sub-score-val").forEach((el) => el.textContent = myScore.toLocaleString());
+      document.querySelectorAll(".sub-boss-name").forEach((el) => el.textContent = state.bossName);
+      document.querySelectorAll(".sub-boss-hp").forEach((el) => el.textContent = `${state.bossHp}/${state.bossMaxHp}`);
+      document.querySelectorAll(".sub-boss-bar").forEach((el) => el.style.width = `${pct}%`);
+      document.querySelectorAll(".sub-ult-val").forEach((el) => el.textContent = state.subProfile.ultimateCharge);
+    }
+
+    function selectSubLane(l) {
+      state.selectedLane = l;
+      for (let i = 1; i <= 5; i++) {
+        document.querySelectorAll(`.lane-btn-${i}`).forEach((btn) => {
+          btn.className = `lane-btn-${i} py-2.5 rounded-xl border ${i === l ? 'border-cyber bg-cyber/25 text-cyber' : 'border-white/10 bg-white/5 text-slate-300'} font-mono font-bold text-sm`;
+        });
+      }
+    }
+
+    function triggerSubAction(action) {
+      const p = state.subProfile;
+      if (action === "meteor") p.ultimateCharge = 0;
+      emitEvent({ type: "action", user: p.name, role: p.role, color: p.color, icon: p.icon, action, lane: state.selectedLane });
+      updateSubHeaders();
+    }
+
+    function sendSubEmote(em) {
+      emitEvent({ type: "emote", emote: em });
+    }
+
+    function sendSubChat(inputId) {
+      const inp = document.getElementById(inputId);
+      if (!inp || !inp.value.trim()) return;
+      emitEvent({ type: "chat", user: state.subProfile.name, role: state.subProfile.role, color: state.subProfile.color, text: inp.value.trim() });
+      inp.value = "";
+    }
+
+    /*************************************************************************
+     * 7. MODE, SIDEBAR, BACKGROUND & WIDGET CONTROLS
+     *************************************************************************/
+    function switchMode(mode) {
+      state.mode = mode;
+      const header = document.getElementById("studio-header");
+      const workspace = document.getElementById("workspace");
+      const sidebar = document.getElementById("studio-sidebar");
+      const playWrap = document.getElementById("fullscreen-play-wrapper");
+      const exitPill = document.getElementById("obs-exit-pill");
+      const stage = document.getElementById("broadcast-stage");
+
+      document.body.classList.toggle("obs-mode", mode === "overlay");
+      document.querySelectorAll(".mode-tab").forEach((b) => {
+        const active = b.dataset.modeBtn === mode;
+        b.className = `mode-tab px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all border ${active ? 'bg-cyber/20 text-cyber border-cyber/30' : 'text-slate-300 hover:text-white border-transparent'}`;
+      });
+
+      if (mode === "overlay") {
+        header.classList.add("hidden");
+        sidebar.classList.add("hidden");
+        playWrap.classList.add("hidden");
+        workspace.classList.remove("hidden");
+        workspace.style.height = "100vh";
+        exitPill.classList.remove("hidden");
+        stage.classList.remove("rounded-2xl", "border", "shadow-2xl", "alpha-checkerboard");
+        stage.style.background = "transparent";
+        document.getElementById("demo-game-canvas").classList.add("hidden");
+        document.getElementById("screen-capture-video").classList.add("hidden");
+      } else if (mode === "play") {
+        header.classList.remove("hidden");
+        workspace.classList.add("hidden");
+        playWrap.classList.remove("hidden");
+        exitPill.classList.add("hidden");
+        renderSubscriberController("full-play-mount");
+      } else {
+        header.classList.remove("hidden");
+        sidebar.classList.remove("hidden");
+        workspace.classList.remove("hidden");
+        workspace.style.height = "calc(100vh - 3.5rem)";
+        playWrap.classList.add("hidden");
+        exitPill.classList.add("hidden");
+        stage.classList.add("rounded-2xl", "border", "shadow-2xl");
+        setBackground(state.bgMode);
+      }
+      setTimeout(resizeCanvases, 60);
+    }
+
+    function switchSidebarTab(tab) {
+      document.querySelectorAll(".stab-btn").forEach((b) => {
+        const act = b.dataset.stab === tab;
+        b.className = `stab-btn py-2.5 text-[10px] font-semibold flex flex-col items-center gap-1 border-b-2 ${act ? 'text-cyber border-cyber bg-white/5' : 'text-slate-400 border-transparent hover:text-white'}`;
+      });
+      ["overlay", "game", "chat", "share"].forEach((t) => {
+        document.getElementById(`stab-panel-${t}`).classList.toggle("hidden", t !== tab);
+      });
+    }
+
+    function toggleSidebar() {
+      document.getElementById("studio-sidebar").classList.toggle("hidden");
+      setTimeout(resizeCanvases, 60);
+    }
+
+    function togglePhonePreview() {
+      state.phoneOpen = !state.phoneOpen;
+      const frame = document.getElementById("side-phone-frame");
+      frame.classList.toggle("hidden", !state.phoneOpen);
+      if (state.phoneOpen) renderSubscriberController("phone-mount");
+      setTimeout(resizeCanvases, 60);
+    }
+
+    function setBackground(bg) {
+      state.bgMode = bg;
+      const stage = document.getElementById("broadcast-stage");
+      const demo = document.getElementById("demo-game-canvas");
+      const vid = document.getElementById("screen-capture-video");
+      stage.classList.remove("alpha-checkerboard");
+      stage.style.background = "";
+      demo.classList.add("hidden");
+      vid.classList.add("hidden");
+
+      if (bg === "demo") demo.classList.remove("hidden");
+      else if (bg === "capture") vid.classList.remove("hidden");
+      else if (bg === "alpha") stage.classList.add("alpha-checkerboard");
+      else if (bg === "chroma") stage.style.background = "#00FF00";
+
+      document.querySelectorAll(".bg-btn").forEach((b) => {
+        const act = b.dataset.bgBtn === bg;
+        b.className = `bg-btn px-2.5 py-2 rounded-xl border font-semibold text-[11px] ${act ? 'border-cyber/50 bg-cyber/15 text-cyber' : 'border-white/10 bg-white/5 hover:bg-white/10 text-slate-200'}`;
+      });
+    }
+
+    async function captureScreen() {
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+          throw new Error("Display capture not supported in this browser/iframe.");
+        }
+        captureStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+        const vid = document.getElementById("screen-capture-video");
+        vid.srcObject = captureStream;
+        setBackground("capture");
+        showToast("Live game capture connected!");
+      } catch (err) {
+        showToast("Screen capture cancelled or blocked by browser");
+      }
+    }
+
+    function switchGame(game) {
+      emitEvent({ type: "game_switch", game });
+    }
+
+    function syncGameUI() {
+      const isRaid = state.activeGame === "raid";
+      document.getElementById("hud-boss-raid").classList.toggle("hidden", !isRaid);
+      document.getElementById("hud-sky-drop").classList.toggle("hidden", isRaid);
+      document.querySelectorAll(".sub-raid-controls").forEach((e) => e.classList.toggle("hidden", !isRaid));
+      document.querySelectorAll(".sub-drop-controls").forEach((e) => e.classList.toggle("hidden", isRaid));
+      document.getElementById("btn-game-raid").className = `w-full text-left p-2.5 rounded-xl border transition-all ${isRaid ? 'border-cyber/50 bg-cyber/15' : 'border-white/10 bg-white/5 hover:bg-white/10'}`;
+      document.getElementById("btn-game-skydrop").className = `w-full text-left p-2.5 rounded-xl border transition-all ${!isRaid ? 'border-cyber/50 bg-cyber/15' : 'border-white/10 bg-white/5 hover:bg-white/10'}`;
+    }
+
+    function toggleWidget(id, show) {
+      if (id === "minigame") {
+        document.getElementById(state.activeGame === "raid" ? "hud-boss-raid" : "hud-sky-drop").classList.toggle("hidden", !show);
+        return;
+      }
+      const el = document.getElementById(`widget-${id}`);
+      if (el) el.classList.toggle("hidden", !show);
+    }
+
+    function setHudOpacity(val) {
+      document.getElementById("hud-opacity-val").textContent = val + "%";
+      document.getElementById("overlay-hud-layer").style.opacity = val / 100;
+    }
+
+    function resetWidgetLayout() {
+      ["widget-qr", "widget-leaderboard", "widget-chat", "widget-poll"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) { el.style.left = ""; el.style.top = ""; el.style.right = ""; el.style.bottom = ""; }
+      });
+      showToast("HUD layout reset");
+    }
+
+    function applyRoomCode() {
+      const val = (document.getElementById("share-room-input").value || "").trim().toUpperCase().replace(/[^A-Z0-9-]/g, "");
+      if (!val) return;
+      state.roomCode = val;
+      refreshShareLinks();
+      initSync();
+      showToast(`Switched to room ${val}`);
+    }
+
+    function regenerateRoomCode() {
+      state.roomCode = "PLAY-" + Math.floor(1000 + Math.random() * 9000);
+      refreshShareLinks();
+      initSync();
+      showToast(`New room: ${state.roomCode}`);
+    }
+
+    function copyFromInput(id, msg) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.select();
+      try { document.execCommand("copy"); showToast(msg); } catch (_) { showToast("Press Ctrl+C to copy"); }
+    }
+
+    function sendSimulatedChat() {
+      const user = document.getElementById("sim-user-input").value.trim() || "Tester";
+      const role = document.getElementById("sim-role-select").value;
+      const text = document.getElementById("sim-msg-input").value.trim();
+      if (!text) return;
+      emitEvent({ type: "chat", user, role, color: role === "SUB" ? "#22D3EE" : role === "VIP" ? "#A855F7" : "#CBD5E1", text });
+      document.getElementById("sim-msg-input").value = "";
+    }
+
+    function quickSimCmd(cmd) {
+      document.getElementById("sim-msg-input").value = cmd;
+      sendSimulatedChat();
+    }
+
+    /*************************************************************************
+     * 8. AUTO-CHAT BOTS
+     *************************************************************************/
+    function setBotIntensity(level) {
+      state.botIntensity = level;
+      document.getElementById("bot-status-label").textContent = level.toUpperCase();
+      document.querySelectorAll(".bot-btn").forEach((b) => {
+        const act = b.dataset.bot === level;
+        b.className = `bot-btn py-1.5 rounded-lg border text-[10px] font-semibold ${act ? 'border-emerald/50 bg-emerald/20 text-emerald' : 'border-white/10 bg-white/5 text-slate-300'}`;
+      });
+      if (botTimer) clearInterval(botTimer);
+      if (level === "off") return;
+      const delay = level === "chaos" ? 650 : level === "hype" ? 1300 : 2800;
+      botTimer = setInterval(() => {
+        if (state.mode === "play") return;
+        const bot = BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)];
+        const cmds = state.activeGame === "raid"
+          ? ["!attack", "!attack", "!crit", "!heal", "Let's go!!", "HUGE damage!"]
+          : [`!drop ${1 + Math.floor(Math.random() * 5)}`, `!drop ${1 + Math.floor(Math.random() * 5)}`, "JACKPOT pls!"];
+        const msg = cmds[Math.floor(Math.random() * cmds.length)];
+        emitEvent({ type: "chat", user: bot.name, role: bot.role, color: bot.color, text: msg });
+        if (Math.random() < 0.35) emitEvent({ type: "emote", emote: EMOTES[Math.floor(Math.random() * EMOTES.length)] });
+      }, delay);
+    }
+
+    /*************************************************************************
+     * 9. DRAGGABLE HUD WIDGETS (Mouse + Touch)
+     *************************************************************************/
+    function initDraggables() {
+      document.querySelectorAll(".draggable-widget").forEach((el) => {
+        let dragging = false, startX = 0, startY = 0, origLeft = 0, origTop = 0;
+        const onStart = (e) => {
+          if (state.mode === "overlay" || e.target.tagName === "BUTTON") return;
+          dragging = true;
+          const pt = e.touches ? e.touches[0] : e;
+          const rect = el.getBoundingClientRect();
+          const pRect = el.parentElement.getBoundingClientRect();
+          startX = pt.clientX; startY = pt.clientY;
+          origLeft = rect.left - pRect.left;
+          origTop = rect.top - pRect.top;
+          el.style.right = "auto";
+          el.style.bottom = "auto";
+          el.style.left = origLeft + "px";
+          el.style.top = origTop + "px";
+        };
+        const onMove = (e) => {
+          if (!dragging) return;
+          const pt = e.touches ? e.touches[0] : e;
+          const pRect = el.parentElement.getBoundingClientRect();
+          const nx = Math.max(0, Math.min(pRect.width - el.offsetWidth, origLeft + (pt.clientX - startX)));
+          const ny = Math.max(0, Math.min(pRect.height - el.offsetHeight, origTop + (pt.clientY - startY)));
+          el.style.left = nx + "px";
+          el.style.top = ny + "px";
+        };
+        const onEnd = () => { dragging = false; };
+        el.addEventListener("mousedown", onStart);
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onEnd);
+        el.addEventListener("touchstart", onStart, { passive: true });
+        window.addEventListener("touchmove", onMove, { passive: true });
+        window.addEventListener("touchend", onEnd);
+      });
+    }
+
+    function showToast(msg) {
+      const box = document.getElementById("toast-container");
+      const el = document.createElement("div");
+      el.className = "px-4 py-2 rounded-full glass-hud text-xs font-semibold text-white border border-cyber/40 shadow-lg";
+      el.textContent = msg;
+      box.appendChild(el);
+      setTimeout(() => el.remove(), 2400);
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    // Keyboard shortcut H to toggle OBS Mode
+    window.addEventListener("keydown", (e) => {
+      if (e.key.toLowerCase() === "h" && e.target.tagName !== "INPUT" && e.target.tagName !== "TEXTAREA") {
+        switchMode(state.mode === "overlay" ? "studio" : "overlay");
+      }
+    });
+
+    window.addEventListener("resize", resizeCanvases);
+    window.onload = function () {
+      refreshShareLinks();
+      initSync();
+      initDraggables();
+      switchMode(state.mode);
+      updateBossHUD();
+      setBotIntensity("chill");
+      addChatMessage("VortexGG", "SUB", "#22D3EE", "StreamPlay Overlay is live! Type !attack or scan QR!");
+      resizeCanvases();
+      mainLoop();
+    };
+  </script>
+</body>
+</html>
